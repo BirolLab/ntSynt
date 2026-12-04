@@ -140,6 +140,11 @@ def parse_args() -> argparse.Namespace:
                     "separated by a tab. If --accessions is used, "
                     "each row should be the two accessions, separated by a tab. "
                     "This will be used to nudge genomes that are haplotypes together")
+    opt.add_argument("--tracks", type=str, default=None, 
+                     help="Add supplied tracks file to the ntSynt-viz track (genome mode only). "
+                    "The tracks file should be a TSV with the following columns: bin_id,seq_id,start,end,track_value")
+    opt.add_argument("--gene-density-track", action="store_true",
+                     help="Add a gene density track to the ntSynt-viz track (accessions mode only).")
 
     # ------------------------------------------------------------------
     # Snakemake execution options
@@ -201,6 +206,8 @@ def build_config(args: argparse.Namespace) -> dict:
         "optimize_ordering": args.optimize_ordering if args.optimize_ordering else "",
         "haplotypes":    args.haplotypes if args.haplotypes else "",
         "keep_incomplete":  args.keep_incomplete if args.keep_incomplete else "",
+        "track_file": args.tracks if args.tracks else "",
+        "track": bool(args.tracks or args.gene_density_track),
     }
 
 
@@ -229,6 +236,9 @@ def validate_paths(args: argparse.Namespace) -> None:
     if errors:
         print("ERROR: the following required files were not found:", file=sys.stderr)
         print("\n".join(errors), file=sys.stderr)
+        sys.exit(1)
+    if args.tracks and not Path(args.tracks).exists():
+        print(f"ERROR: --tracks file not found: {args.tracks}", file=sys.stderr)
         sys.exit(1)
 
 
@@ -288,6 +298,10 @@ def validate_options(args, parser):
     if args.tree and args.make_tree:
         print("WARNING: --tree specified, so will override --make-tree.")
         args.make_tree = False
+    if args.tracks and not args.genomes:
+        raise parser.error("The --tracks option is only valid when using --genomes.")
+    if args.gene_density_track and not args.accessions:
+        raise parser.error("The --gene-density-track option is only valid when using --accessions.")
 
 def main() -> None:
     """Main entry point: parse args, validate, build config, and launch Snakemake."""

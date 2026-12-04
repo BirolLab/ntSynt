@@ -65,6 +65,10 @@ NO_ARROW      = config.get("no_arrow", False)
 NTSYNT_VIZ_RIBBON_ADJUST = config.get("ntsynt_viz_ribbon_adjust", 0.2)
 VIZ_OPTIMIZE_ORDERING = config.get("optimize_ordering") or ""
 HAPLOTYPES = config.get("haplotypes") or ""
+VIZ_TRACK = config.get("track", False)
+VIZ_TRACK_FILE = config.get("track_file") or f"{PREFIX}_gene_density_track.tsv"
+VIZ_TRACK_WINDOW = 500000
+
 KEEP_INCOMPLETE_ASSEMBLIES = config.get("keep_incomplete", False)
 
 NTSYNT_VIZ_RIBBON_PLOT = (
@@ -172,7 +176,7 @@ rule download_assemblies_ncbi:
         mkdir -p {params.outdir}
 
         datasets download genome accession \
-            --include genome \
+            --include genome,gff3 \
             --dehydrated \
             --inputfile {input.accfile} \
             --filename {params.outdir}/{params.prefix}_assemblies.zip
@@ -635,7 +639,84 @@ rule finalize_haplotypes:
                 else:
                     outfile.write(f"{asm1.replace(" ", "_")}\t{asm2.replace(" ", "_")}\n")
                     
-        
+
+# ===========================================================================
+# Gene-density tracks (optional): genes per window, from NCBI genomic.gff
+# ===========================================================================
+
+rule gene_density_track:
+    """
+    Per-assembly: makewindows on the chromosome-only .fai, count genes per
+    window with bedtools coverage, and write
+    bin_id <tab> seq_id <tab> start <tab> end <tab> track_value
+    bin_id is the new name from the (formatted) name-conversion TSV.
+    Intermediate files are kept in tracks/<acc>/.
+    """
+    wildcard_constraints:
+        acc = r"[^/]+",
+    input:
+        fai       = f"{NCBI_DATA_DIR}/{{acc}}/{{acc}}.chr.fa.gz.fai",
+        gff       = f"{NCBI_DATA_DIR}/{{acc}}/genomic.gff",
+        name_conv = rules.finalize_name_conversion.output.format_name_conv,
+    output:
+        track = f"tracks/{{acc}}.gene_counts.tsv",
+    params:
+        window = VIZ_TRACK_WINDOW,
+        workdir = f"tracks/{{acc}}",
+    shell:
+        r"""
+        set -euo pipefail
+        mkdir -p {params.workdir}
+
+        name=$(awk -F'\t' -v k="{wildcards.acc}.chr.fa.gz" '$1==k {{print $2; exit}}' {input.name_conv})
+        if [ -z "$name" ]; then
+            echo "ERROR: no name conversion found for {wildcards.acc}" >&2
+            exit 1
+        fi
+
+        bedtools makewindows -g {input.fai} -w {params.window} \
+            > {params.workdir}/windows.bed
+
+        awk -F'\t' '!/^#/ && $3=="gene"' {input.gff} > {params.workdir}/genes.gff
+
+        bedtools coverage -a {params.workdir}/windows.bed -b {params.workdir}/genes.gff -counts \
+            | awk -F'\t' -v OFS='\t' -v n="$name" '{{print n, $1, $2, $3, $4}}' \
+            | mlr --tsv --implicit-csv-header label bin_id,seq_id,start,end,track_value \
+            > {output.track}
+        """
+
+
+def get_track_inputs(wildcards):
+    checkpoints.index_fastas.get()
+    suffix = ".chr.fa.gz.fai"
+    tracks = []
+    for fai in sorted(glob.glob(f"{NCBI_DATA_DIR}/*/*{suffix}")):
+        acc = os.path.basename(fai)[:-len(suffix)]
+        if os.path.exists(f"{NCBI_DATA_DIR}/{acc}/genomic.gff"):
+            tracks.append(f"tracks/{acc}.gene_counts.tsv")
+        else:
+            print(f"WARNING: no genomic.gff for {acc}; omitted from gene track", file=sys.stderr)
+    if not tracks:
+        print("WARNING: track requested but no assemblies have a genomic.gff; "
+              "continuing without a gene-density track", file=sys.stderr)
+    return tracks
+
+
+rule combine_tracks:
+    input:
+        get_track_inputs,
+    output:
+        track = VIZ_TRACK_FILE,
+    shell:
+        r"""
+        set -euo pipefail
+        if [ -z "{input}" ]; then
+            printf 'bin_id\tseq_id\tstart\tend\track_value\n' > {output.track}
+        else
+            mlr --tsv cat {input} > {output.track}
+        fi
+        """
+
 # ===========================================================================
 # ntSynt-viz
 # ===========================================================================
@@ -675,7 +756,8 @@ rule run_ntsynt_viz:
         name_conv = rules.finalize_name_conversion.output.format_name_conv,
         done      = f"{ASSEMBLY_DIR}/index_fastas.done",
         treefile = get_treefile,
-        haplotypes = rules.finalize_haplotypes.output.format_haplotypes if HAPLOTYPES else []
+        haplotypes = rules.finalize_haplotypes.output.format_haplotypes if HAPLOTYPES else [],
+        trackfile  = VIZ_TRACK_FILE if VIZ_TRACK else []
     output:
         links = f"{VIZ_DIR}/{PREFIX}.sequence_lengths.sorted.tsv",
         done = f"{VIZ_DIR}/ntsynt_viz.done",
@@ -701,6 +783,7 @@ rule run_ntsynt_viz:
         no_arrow      = "--no-arrow" if NO_ARROW else "",
         optimize_order = "--optimize-ordering" if VIZ_OPTIMIZE_ORDERING else "",
         haplotypes    = lambda wildcards, input: (f"--haplotypes ../{input.haplotypes}" if HAPLOTYPES else ""),
+        tracks        = f"--track ../{VIZ_TRACK_FILE}" if VIZ_TRACK else "",
     run:
         shell(
             """
@@ -730,7 +813,7 @@ rule run_ntsynt_viz:
                 {params.viz_format} {params.viz_width} {params.viz_dpi} \
                 {params.centromeres} {params.viz_order} {params.viz_keep} \
                 {params.no_arrow} {params.optimize_order} {params.haplotypes} \
-                &> {log}
+                {params.tracks} &> {log}
             cd ../
             touch {output.done}
         """
