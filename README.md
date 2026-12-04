@@ -173,6 +173,10 @@ optional arguments:
 ```
 More information can be found on our [wiki page](https://github.com/BirolLab/ntSynt/wiki/de-novo-statistics-summary)
 
+### Running ntSynt and ntSynt-viz pipeline
+- We provide a snakemake pipeline that takes either NCBI accessions or genome fasta files as input, then runs ntSynt and ntSynt-viz, and outputs summary reports
+- See `analysis_scripts/README.md` for details
+
 ### Tips / Visualization <a name=tips></a>
 - To lower the peak memory usage, increase the number of hash functions (--hashes) and/or increase the false positive rate (--fpr) for the constructed Bloom filter
 - Your input fasta files can be gzipped

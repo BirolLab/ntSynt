@@ -1,21 +1,15 @@
 # ntSynt Multi-Genome Synteny Pipeline
 
 A Snakemake pipeline for end-to-end multi-genome synteny analysis using
-[ntSynt](https://github.com/bcgsc/ntSynt). Starting from a TSV of genome
-accessions, the pipeline downloads assemblies, measures pairwise divergence,
-runs synteny block detection, and produces a suite of summary statistics and
-visualisations.
+[ntSynt](https://github.com/bcgsc/ntSynt). The pipeline downloads NCBI assemblies or uses local genome FASTAs, measures pairwise divergence, detects synteny blocks, and produces summary statistics and ntSynt-viz visualisations.
 
 ---
 
 ## Table of contents
 
 1. [Dependencies](#dependencies)
-2. [Input TSV format](#input-tsv-format)
-3. [Pipeline structure](#pipeline-structure)
-4. [Usage](#usage)
-5. [Outputs](#outputs)
-6. [Notes](#notes)
+2. [Inputs and usage](#inputs-and-usage)
+3. [Outputs](#outputs)
 
 ---
 
@@ -38,152 +32,102 @@ visualisations.
 
 ---
 
-## Input TSV format
+## Inputs and usage
 
-The input TSV is generated using the NCBI `datasets` CLI. It must contain one
-assembly per row and include the following columns (additional columns are
-ignored):
+This ntSynt pipeline can be run in two modes:
+- [`--accessions`](#mode-1-download-ncbi-assemblies-with---accessions): downloads + analyzes NCBI genomes using accessions
+- [`--genomes`](#mode-2-use-local-assembly-fastas-with---genomes): analyzes genomes in FASTA format
 
-### Required columns
+### Mode 1: Download NCBI assemblies with `--accessions`
 
-| Column | Description |
-|--------|-------------|
-| `Assembly Accession` | NCBI accession (e.g. `GCA_964059415.1`) |
-| `Assembly Level` | e.g. `Complete Genome`, `Chromosome`, `Scaffold` |
-| Taxonomic rank columns | At minimum those used for filtering, e.g. `family`, `order`, `class` |
+Supply a text file to `--accessions` with one versioned NCBI assembly accession per line.
 
-### Optional columns (used for display labels in ntSynt-viz)
+`--accessions accessions.txt`
 
-| Column | Description |
-|--------|-------------|
-| `Species Name` | Used as the display name if present |
-| `Organism Name` | Fallback if `Species Name` is absent |
+```text
+GCA_009914755.4
+GCA_029289425.3
+GCA_028858775.3
+```
 
-### Generating the TSV with NCBI datasets
+Example of input name conversions TSV:
+`--name-conversions accession_names.tsv`
+
+```text
+GCA_009914755.4	Human
+GCA_029289425.3 Bonobo
+GCA_028858775.3 Chimpanzee
+```
+
+Example command:
+```bash
+ntsynt_pipeline.py --accessions accessions.txt \
+    --name-conversions accession_names.tsv --prefix primates
+```
+
+Assembly filtering:
+- The pipeline downloads the assemblies and retains sequences that NCBI
+classifies as assembled chromosomes or linkage groups 
+  - It skips assemblies without any sequences that fit this criteria
+- It also skips an assembly if a named chromosome appears only as unlocalized scaffolds
+  - Use `--keep-incomplete` to retain the sequences from an assembly flagged by that check.
+
+### Mode 2: Use local assembly FASTAs with `--genomes`
+
+Supply a text file with one FASTA path per line. Plain and gzip-compressed
+FASTAs are supported.
+
+In the name-conversion TSV, use the **filename including all extensions** in
+the first column and its display name in the second.
+
+`genomes.txt`
+
+```text
+assemblies/human.fa.gz
+assemblies/bonobo.fa
+assemblies/chimp.fa
+```
+
+Example of input name conversions TSV:
+`--name-conversions genome_names.tsv`
+
+```text
+human.fa.gz	Human
+bonobo.fa   Bonobo
+chimp.fa    Chimpanzee
+```
 
 ```bash
-# 1. Search for assemblies and download a summary
-datasets summary genome taxon "Lucinidae" \
-    --assembly-level complete,chromosome \
-    --as-json-lines \
-    | dataformat tsv genome \
-        --fields accession,assminfo-level,organism-name,organism-tax-id \
-    > lucinidae_assemblies.tsv
-
-# 2. Add taxonomic rank columns (order, family, genus, etc.) if not already present.
-#    These can be joined from the NCBI taxonomy database or a pre-built ranks TSV.
+ntsynt_pipeline.py --genomes genomes.txt \
+    --name-conversions genome_names.tsv --prefix primates
 ```
 
-### Pre-filtering recommendations
+### Optional inputs and settings
 
-Before running the pipeline, filter the TSV to:
+| Option | When to use it |
+|--------|----------------|
+| `--tree FILE` | Supply a Newick cladogram for the ntSynt-viz ribbon plot. Takes precedence over `--make-tree`. |
+| `--make-tree` | Generate a cladogram for ntSynt-viz. With accessions, the workflow looks for mitochondrial sequences and falls back to a nuclear tree. With local assemblies, it uses a nuclear tree unless you supply mitochondrial sequences. Nuclear trees use Mash and QuickTree. |
+| `--mt-genomes FASTA` and `--mt-name-conversions TSV` | With `--make-tree` in either mode, supply one multi-FASTA containing a mitochondrial sequence for each assembly. Map each mitochondrial sequence ID to its corresponding assembly display name in a two-column TSV. |
+| `--haplotypes TSV` | Supply one tab-separated genome haplotype pair per line, without a header. Use two assembly accessions in accession mode or two display names from the name-conversion TSV in local-genome mode. |
+| `--gene-density-track` | `--accessions` mode only. Generate a gene-density track from downloaded GFF annotations where available. |
+| `--tracks TSV` | `--genome` mode only. Supply a TSV with columns `bin_id`, `seq_id`, `start`, `end`, and `track_value`. Use a path relative to the run directory. The workflow also declares this path as an output and can overwrite the file. |
+| `--threads N` | Number of threads for pipeline (default 12). |
+| `--dry-run` or `-n` | Print the commands for the workflow without running anything. |
 
-- **One assembly per species** — the pipeline does not deduplicate automatically.
-  Retaining multiple assemblies per species will inflate divergence estimates and
-  ntSynt runtime. Keep the highest-quality assembly (prefer `Complete Genome` over
-  `Chromosome`, and higher contig N50).
-
-Example filtering with miller:
-
-```bash
-mlr --tsv \
-    then uniq -f "species" \
-    assemblies_raw.tsv > assemblies_filtered.tsv
-```
-
----
-
-## Usage
-
-The pipeline is launched via `run_pipeline.py`. 
-
-```
-python ntsynt_pipeline.py --help
-```
-
-### Minimal example
-
-```bash
-python run_pipeline.py \
-    --accessions lucinidae_assemblies.tsv \
-    --group      lucinidae \
-    --tax-level  family \
-    --tax-value  Lucinidae \
-```
-
-
-### Full argument reference
-
-| Argument | Default | Description |
-|----------|---------|-------------|
-| `--accessions` | — | Input assemblies TSV (required) |
-| `--group` | — | Taxonomic group name, used as output prefix (required) |
-| `--tax-level` | `family` | TSV column name to filter on |
-| `--tax-value` | capitalised `--group` | Value to match in `--tax-level` column (case-insensitive) |
-| `--date` | today (`YY-MM-DD`) | Date string used to name the download directory |
-| `--fpr` | `0.025` | Bloom filter false-positive rate for ntSynt |
-| `--ntsynt-k` | `24` | k-mer size for ntSynt |
-| `--ntsynt-w` | `1000` | Minimizer window size for ntSynt |
-| `--tree` | _(none)_ | Newick tree file for ntSynt-viz (optional) |
-| `--cores` | `12` | CPU cores available to Snakemake |
-| `--dry-run` / `-n` | — | Preview rules without executing |
-| `--forcerun` | — | Force re-execution of one or more named rules |
-| `--until` | — | Stop pipeline after the named rule(s) |
-| `--snakemake-args` | — | Additional flags passed verbatim to Snakemake |
+Run `ntsynt_pipeline.py --help` for additional ntSynt and ntSynt-viz options.
 
 ---
 
 ## Outputs
 
-All outputs are written relative to the working directory from which the
-pipeline is launched.
+Outputs are written under the directory where you launch the pipeline.
 
-```
-<date>_assemblies/
-├── <group>_biogenomes.tsv             # filtered input TSV (this taxonomic group only)
-├── <group>_accessions.txt             # accession list passed to datasets
-├── <group>_fasta_list.txt             # flat list of all downloaded FASTA paths
-├── <group>_name_conversion.tsv        # filename → display name map for ntSynt-viz
-├── <group>_abyss_fac.tsv              # chromosome/contig length stats
-└── <group>_assemblies/
-    └── ncbi_dataset/data/<accession>/*.fna   # downloaded genome FASTAs + .fai indices
+| Path | Contents |
+|------|----------|
+| `<prefix>_assemblies/` | Downloaded assemblies or links to local FASTAs, FASTA indexes, the FASTA list, and assembly statistics. |
+| `ntSynt.k<K>.w<W>.synteny_blocks.tsv` | Synteny blocks. Block statistics and discontinuity counts use the same stem. |
+| `mash/` | Pairwise distances for whole assemblies and for syntenic and non-syntenic regions, plus divergence plots. |
+| `ntsynt-viz/` | Ribbon plot and supporting files. |
+| `<prefix>_ntsynt_report.html` and `<prefix>_ntsynt_report.pdf` | Summary reports. |
 
-mash/
-├── full_assemblies_dist.tsv           # all-vs-all pairwise mash distances (full genomes)
-├── max_mash_dist.txt                  # scalar max distance used as ntSynt -d
-├── syntenic_dists.tsv                 # pairwise distances across syntenic regions
-├── non_syntenic_dists.tsv             # pairwise distances across non-syntenic regions
-├── mash_divergence_boxplot.pdf        # divergence distribution plot (all three categories)
-└── mash_divergence_boxplot.png
-
-ntsynt_run/
-├── ntSynt.k24.w1000.synteny_blocks.tsv        # main ntSynt output
-├── ntSynt.k24.w1000.synteny_blocks.stats.tsv  # block-level summary statistics
-├── ntSynt.k24.w1000.mx.stats.tsv              # minimizer statistics
-├── ntSynt.k24.w1000.discontinuity_reasons.tsv # tally of block break reasons
-├── regions/
-│   ├── <accession>.syntenic.fa        # syntenic sequence per assembly
-│   └── <accession>.non_syntenic.fa    # non-syntenic sequence per assembly
-└── ntsynt-viz/
-    └── <group>.*                      # ntSynt-viz ribbon plots and supporting files
-```
-
----
-
-## Notes
-
-**ntSynt divergence parameter** — the `-d` value passed to ntSynt is derived
-automatically as the maximum pairwise mash distance across all full assemblies,
-multiplied by 100 (to convert to the percentage scale ntSynt expects). No cap
-is applied; if your group is very divergent you may want to inspect
-`mash/max_mash_dist.txt` and override manually via `--snakemake-args`.
-
-**Nested Snakemake / lock issues** — ntSynt itself runs an internal Snakemake
-process. If you encounter a `LockException`, pass `--nolock` to the inner call
-via the ntSynt `--nolock` flag (if supported), or ensure the ntSynt working
-directory is set to a subdirectory distinct from the outer pipeline's working
-directory.
-
-**ntSynt-viz tree** — pass a Newick tree file with `--tree` to include a
-phylogenetic guide tree in the ribbon plot. If omitted, ntSynt-viz runs without
-a tree and assemblies are ordered by their appearance in the blocks TSV.
