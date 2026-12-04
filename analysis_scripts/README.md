@@ -21,20 +21,19 @@ visualisations.
 
 ## Dependencies
 
-* Python 3.10+
+* ntSynt
+* ntSynt-viz
 * Snakemake
-* [NCBI datasets CLI](https://www.ncbi.nlm.nih.gov/datasets/docs/v2/command-line-tools/download-and-install/)
+* [NCBI datasets CLI](https://www.ncbi.nlm.nih.gov/datasets/docs/v2/command-line-tools/download-and-install/) - `--accessions` only
 * samtools
 * bedtools
 * mash
 * abyss
 * miller
-* ntSynt
-* ntSynt-viz
 * seqtk
 * weasyprint
-* mafft
-* iqtree
+* mafft - optional (needed when using mitochondrial sequences with `--make-tree`)
+* iqtree - optional (needed when using mitochondrial sequences with `--make-tree`)
 * pigz
 
 ---

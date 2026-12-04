@@ -140,7 +140,7 @@ def parse_args() -> argparse.Namespace:
                     "separated by a tab. If --accessions is used, "
                     "each row should be the two accessions, separated by a tab. "
                     "This will be used to nudge genomes that are haplotypes together")
-    opt.add_argument("--tracks", type=str, default=None, 
+    opt.add_argument("--tracks", type=str, default=None,
                      help="Add supplied tracks file to the ntSynt-viz track (genome mode only). "
                     "The tracks file should be a TSV with the following columns: bin_id,seq_id,start,end,track_value")
     opt.add_argument("--gene-density-track", action="store_true",
